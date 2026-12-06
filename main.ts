@@ -15,11 +15,13 @@ type Game = {
   daily_visits: number[];
 };
 
-// Weights of a logistic model fitted on the kit's twelve practice snapshots.
-const W = [0.726, 0.072, 0.227, -0.071, 0.074, 0.397, 0.28, 1.618, -0.027, 0.765, 0.485, 0.274, -1.286, 0.63, -0.013];
-const B = -5.502;
-const MU = [8.060291, 0.080035, 0.06087, 0.616628, 0.403538, 1.610647, 0.359626, 0.409529, 0.852473, 0.147742, 5.242355, 13.89871, 3.651685, 0.1983, 0.015553];
-const SD = [1.31499, 0.113003, 0.088123, 1.544381, 1.296508, 2.095783, 0.911439, 0.173186, 1.520385, 0.287697, 2.982074, 7.748136, 1.480906, 0.162448, 0.031277];
+// Weights of a logistic model fitted on the kit's twelve practice snapshots:
+// level against what the game still needs, how steadily it rises, how noisy it is,
+// how much of its traffic turns into favourites and how long sessions last.
+const W = [0.1864, -0.3895, 0.0984, -0.3379, -0.3838, -0.1243, 0.7825, 1.2384, -0.0152, -0.2422, 0.9449, 0.6774, -0.6901, 0.7365, -0.1495, 2.1226, -0.306, -1.0849, -0.8308, -0.6166, -1.5528];
+const B = -5.8329;
+const MU = [8.060291, 0.080035, 0.06087, 0.616628, 0.403538, 1.610647, 0.359626, 0.409529, 0.852473, 0.147742, 5.242355, 13.89871, 3.651685, 0.1983, 0.015553, -1.957483, 0.045424, 0.464593, 0.330162, 0.867098, 0.913917];
+const SD = [1.31499, 0.113003, 0.088123, 1.544381, 1.296508, 2.095783, 0.911439, 0.173186, 1.520385, 0.287697, 2.982074, 7.748136, 1.480906, 0.162448, 0.031277, 1.051046, 0.073063, 0.520005, 0.395177, 0.842096, 0.215868];
 
 const ELIGIBLE_BELOW = 25000;
 const BREAKOUT_AT = 100000;
@@ -54,9 +56,11 @@ function platformDrift(games: Game[]): number {
 function features(g: Game, drift: number): number[] {
   const d = g.daily_visits;
   const n = d.length;
+  const week = d.slice(n - 7);
+  const recent = d.slice(n - 3);
   const medFirst = median(d.slice(0, 7));
-  const medLast = median(d.slice(7));
-  const med3 = median(d.slice(n - 3));
+  const medLast = median(week);
+  const med3 = median(recent);
   const medAll = median(d);
   const required = Math.max(1, (BREAKOUT_AT - g.visits) / 30);
   const peak = Math.max(...d);
@@ -65,6 +69,12 @@ function features(g: Game, drift: number): number[] {
   const spikeDays = d.filter((x) => x > 3 * (medAll + 1)).length;
   const zeros = d.filter((x) => x === 0).length;
   const level = Math.log1p(med3 / required);
+  // Where the game's own trend takes it over the next thirty days.
+  const growth = Math.min(4, Math.max(0.25, Math.sqrt((medLast + 3) / (medFirst + 3)) * Math.sqrt((med3 + 3) / (medLast + 3))));
+  const projected = med3 * growth * 30 + g.visits;
+  const weekMean = sum(week) / week.length;
+  const weekSpread = Math.sqrt(sum(week.map((x) => (x - weekMean) ** 2)) / week.length);
+  const favouriteRate = (g.favorites / (g.visits + 1)) * 100;
   return [
     Math.log1p(g.visits),
     level,
@@ -72,15 +82,21 @@ function features(g: Game, drift: number): number[] {
     Math.log((medLast + 3) / (medFirst + 3)),
     Math.log((med3 + 3) / (medLast + 3)),
     Math.log((peak + 1) / (medAll + 1)),
-    Math.log((Math.max(...d.slice(n - 3)) + 1) / (med3 + 1)),
+    Math.log((Math.max(...recent) + 1) / (med3 + 1)),
     rises / (n - 1),
     spikeDays,
     zeros / n,
-    (g.favorites / (g.visits + 1)) * 100,
+    favouriteRate,
     g.avg_session_min,
     Math.log1p(g.days_since_release),
     drift,
     drift * level,
+    Math.log(Math.max(0.05, projected / BREAKOUT_AT)),
+    Math.log1p(medAll / required),
+    weekSpread / (weekMean + 1),
+    Math.log1p(g.favorites / (sum(week) + 1)),
+    (favouriteRate * g.avg_session_min) / 100,
+    week.filter((x) => x > 0).length / week.length,
   ];
 }
 
@@ -128,7 +144,7 @@ function rank(games: Game[]): string[] {
   if (drift < 0.07 && expected < 2.6) return [];
 
   // The number of picks follows how many breakouts the snapshot looks set for.
-  const picks = Math.max(1, Math.min(10, Math.round(2 * expected)));
+  const picks = Math.max(1, Math.min(10, Math.round(1.5 * expected)));
   return scored.filter((s) => s.p >= 0.02).slice(0, picks).map((s) => s.id);
 }
 
