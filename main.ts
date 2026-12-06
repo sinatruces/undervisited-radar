@@ -143,8 +143,9 @@ function rank(games: Game[]): string[] {
   // A week where nothing broke out: the platform barely moved and no game stands out.
   if (drift < 0.07 && expected < 2.6) return [];
 
-  // The number of picks follows how many breakouts the snapshot looks set for.
-  const picks = Math.max(1, Math.min(10, Math.round(1.5 * expected)));
+  // The number of picks follows how many breakouts the snapshot looks set for:
+  // a short list in a quiet week, the full ten where many games are on the rise.
+  const picks = Math.max(1, Math.min(10, Math.round(1.25 * expected)));
   return scored.filter((s) => s.p >= 0.02).slice(0, picks).map((s) => s.id);
 }
 
